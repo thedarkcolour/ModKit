@@ -66,7 +66,7 @@ public class MKBlockModelProvider implements DataProvider {
     private static final VariantMutator Y_ROT_270 = VariantMutator.Y_ROT.withValue(Quadrant.R270);
 
     private final PackOutput output;
-    private final String modid;
+    private final String modId;
     private final Consumer<MKBlockModelProvider> addBlockModels;
 
     // Storage for generated data
@@ -74,9 +74,9 @@ public class MKBlockModelProvider implements DataProvider {
     private final Map<Identifier, ModelInstance> models = new HashMap<>();
 
     @ApiStatus.Internal
-    public MKBlockModelProvider(PackOutput output, String modid, Consumer<MKBlockModelProvider> addBlockModels) {
+    public MKBlockModelProvider(PackOutput output, Consumer<MKBlockModelProvider> addBlockModels) {
         this.output = output;
-        this.modid = modid;
+        this.modId = output.getModIdOrThrow();
         this.addBlockModels = addBlockModels;
     }
 
@@ -115,7 +115,7 @@ public class MKBlockModelProvider implements DataProvider {
     }
 
     public Identifier modLoc(String name) {
-        return Identifier.fromNamespaceAndPath(modid, name);
+        return Identifier.fromNamespaceAndPath(modId, name);
     }
 
     public Identifier mcLoc(String name) {
@@ -889,14 +889,14 @@ public class MKBlockModelProvider implements DataProvider {
 
     @Override
     public String getName() {
-        return "ModKit Block Models for mod '" + this.modid + "'";
+        return "ModKit Block Models for mod '" + this.modId + "'";
     }
 
     // ==================== ModelReference - replacement for ModelFile ====================
 
     /**
-         * Simple wrapper around a model Identifier, replacing the old ModelFile concept.
-         */
-        public record ModelReference(Identifier location) {
+     * Simple wrapper around a model Identifier, replacing the old ModelFile concept.
+     */
+    public record ModelReference(Identifier location) {
     }
 }

@@ -18,8 +18,6 @@ package thedarkcolour.modkit.data;
 
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
-import net.minecraft.data.DataProvider;
-import net.minecraft.data.PackOutput;
 import net.minecraft.data.recipes.RecipeOutput;
 import net.minecraft.resources.ResourceKey;
 import net.neoforged.neoforge.data.event.GatherDataEvent;
@@ -29,10 +27,8 @@ import org.slf4j.LoggerFactory;
 import thedarkcolour.modkit.ModKit;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /**
@@ -64,8 +60,6 @@ public class DataHelper {
     @Nullable
     protected MKRecipeProvider.Runner recipes;
     @Nullable
-    protected BiFunction<MKEnglishProvider, PackOutput, List<DataProvider>> addModonomiconBooks;
-    @Nullable
     private MKDamageTypeProvider damageTypes;
 
     public DataHelper(String modid, GatherDataEvent event) {
@@ -78,8 +72,7 @@ public class DataHelper {
     public MKDamageTypeProvider createDamageTypes(Consumer<MKDamageTypeProvider> addTypes) {
         this.checkNotCreated(this.damageTypes, "Damage Types");
 
-        this.damageTypes = new MKDamageTypeProvider(this.event.getGenerator().getPackOutput(), this.modid, this.event.getLookupProvider(), addTypes);
-        this.event.getGenerator().addProvider(true, this.damageTypes);
+        this.damageTypes = this.event.addProvider((output, registries) -> new MKDamageTypeProvider(output, registries, addTypes));
 
         return this.damageTypes;
     }
@@ -98,32 +91,9 @@ public class DataHelper {
     public MKEnglishProvider createEnglish(boolean generateNames, @Nullable Consumer<MKEnglishProvider> addTranslations) {
         this.checkNotCreated(this.english, "English language");
 
-        this.english = new MKEnglishProvider(event.getGenerator().getPackOutput(), this.modid, this.logger, generateNames, addTranslations);
-
-        if (addModonomiconBooks != null) {
-            for (DataProvider book : addModonomiconBooks.apply(this.english, this.event.getGenerator().getPackOutput())) {
-                this.event.getGenerator().addProvider(true, book);
-            }
-        }
-
-        this.event.getGenerator().addProvider(true, this.english);
+        this.english = this.event.addProvider(output -> new MKEnglishProvider(output, this.logger, generateNames, addTranslations));
 
         return this.english;
-    }
-
-    /**
-     * Use this to register your Modonomicon books before the language generation is created.
-     *
-     * @param customEnglish Whether you are calling {{@link #createEnglish(boolean, Consumer)}} later. If false,
-     *                      this method will use an MKEnglishProvider that doesn't generate names.
-     * @param addBooks      Create your book providers here, return them as a list.
-     */
-    public void createModonomiconBooks(boolean customEnglish, BiFunction<MKEnglishProvider, PackOutput, List<DataProvider>> addBooks) {
-        this.addModonomiconBooks = addBooks;
-
-        if (!customEnglish) {
-            this.createEnglish(false, null);
-        }
     }
 
     /**
@@ -140,8 +110,7 @@ public class DataHelper {
     public MKItemModelProvider createItemModels(boolean generate3dBlockItems, boolean generate2dItems, boolean generateSpawnEggs, @Nullable Consumer<MKItemModelProvider> addItemModels) {
         this.checkNotCreated(this.itemModels, "Item models");
 
-        this.itemModels = new MKItemModelProvider(this.event.getGenerator().getPackOutput(), this.modid, this.logger, generate3dBlockItems, generate2dItems, generateSpawnEggs, addItemModels);
-        this.event.getGenerator().addProvider(true, this.itemModels);
+        this.event.addProvider(output -> this.itemModels = new MKItemModelProvider(output, this.logger, generate3dBlockItems, generate2dItems, generateSpawnEggs, addItemModels));
 
         return this.itemModels;
     }
@@ -163,8 +132,7 @@ public class DataHelper {
             this.logger.warn("Item model generation was added BEFORE block model generation; this is incorrect, expect some false alarm errors");
         }
 
-        this.blockModels = new MKBlockModelProvider(this.event.getGenerator().getPackOutput(), this.modid, addBlockModels);
-        this.event.getGenerator().addProvider(true, this.blockModels);
+        this.blockModels = this.event.addProvider(output -> new MKBlockModelProvider(output, addBlockModels));
 
         return this.blockModels;
     }
@@ -179,8 +147,7 @@ public class DataHelper {
     public MKRecipeProvider.Runner createRecipes(BiConsumer<RecipeOutput, MKRecipeProvider> addRecipes) {
         this.checkNotCreated(this.recipes, "Recipes");
 
-        this.recipes = new MKRecipeProvider.Runner(this.event.getGenerator().getPackOutput(), this.event.getLookupProvider(), this.modid, addRecipes);
-        this.event.getGenerator().addProvider(true, this.recipes);
+        this.recipes = this.event.addProvider((output, registries) -> new MKRecipeProvider.Runner(output, registries, addRecipes));
 
         return this.recipes;
     }
@@ -197,9 +164,8 @@ public class DataHelper {
     public <T> MKTagsProvider<T> createTags(ResourceKey<? extends Registry<T>> registry, BiConsumer<MKTagsProvider<T>, HolderLookup.Provider> addTags) {
         this.checkNotCreated(this.tags.get(registry), "Tags for " + registry.identifier());
 
-        var provider = new MKTagsProvider<>(this, registry, addTags);
+        var provider = this.event.addProvider((output, registries) -> new MKTagsProvider<>(this, output, registries, registry, addTags));
         this.tags.put(registry, provider);
-        this.event.getGenerator().addProvider(true, provider);
 
         return provider;
     }

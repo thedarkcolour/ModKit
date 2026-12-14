@@ -32,8 +32,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.block.Block;
 import net.neoforged.neoforge.common.data.LanguageProvider;
-import net.neoforged.neoforge.fluids.FluidType;
-import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.apache.commons.lang3.mutable.MutableInt;
 import org.apache.commons.lang3.text.WordUtils;
 import org.jetbrains.annotations.ApiStatus;
@@ -66,7 +64,7 @@ public class MKEnglishProvider extends LanguageProvider {
         }
     }
 
-    private final String modid;
+    private final String modId;
     private final Logger logger;
     private final boolean generateNames;
     @Nullable
@@ -76,9 +74,9 @@ public class MKEnglishProvider extends LanguageProvider {
     private final List<ResourceKey<? extends Registry<?>>> autoTranslatedRegistries;
 
     @ApiStatus.Internal
-    public MKEnglishProvider(PackOutput output, String modid, Logger logger, boolean generateNames, @Nullable Consumer<MKEnglishProvider> addNames) {
-        super(output, modid, "en_us");
-        this.modid = modid;
+    public MKEnglishProvider(PackOutput output, Logger logger, boolean generateNames, @Nullable Consumer<MKEnglishProvider> addNames) {
+        super(output, "en_us");
+        this.modId = output.getModIdOrThrow();
         this.logger = logger;
         this.generateNames = generateNames;
         this.addNames = addNames;
@@ -97,7 +95,7 @@ public class MKEnglishProvider extends LanguageProvider {
         addTranslationHandler(MobEffect.class, MobEffect::getDescriptionId);
         addTranslationHandler(Enchantment.class, MKEnglishProvider::getEnchantmentDescriptionId);
         addTranslationHandler(ItemStack.class, stack -> stack.getItem().getDescriptionId());
-        addTranslationHandler(FluidType.class, FluidType::getDescriptionId);
+        // apparently FluidType has been superseded by Fluid
 
         // Registries which will have names generated automatically
         this.autoTranslatedRegistries = new ArrayList<>();
@@ -105,7 +103,6 @@ public class MKEnglishProvider extends LanguageProvider {
         autoTranslatedRegistries.add(Registries.BLOCK);
         autoTranslatedRegistries.add(Registries.ENTITY_TYPE);
         autoTranslatedRegistries.add(Registries.ENCHANTMENT);
-        autoTranslatedRegistries.add(NeoForgeRegistries.Keys.FLUID_TYPES);
     }
 
     @Nullable
@@ -131,7 +128,7 @@ public class MKEnglishProvider extends LanguageProvider {
                     MutableInt i = new MutableInt();
 
                     try {
-                        MKUtils.forModRegistry(optional.get(), this.modid, (id, obj) -> {
+                        MKUtils.forModRegistry(optional.get(), this.modId, (id, obj) -> {
                             String name = WordUtils.capitalize(id.getPath().replace('_', ' '));
                             String key = getTranslationKey(obj);
 
@@ -145,12 +142,12 @@ public class MKEnglishProvider extends LanguageProvider {
                             }
                         });
                     } catch (IllegalArgumentException e) {
-                        this.logger.error("No translation key handler registered by mod {} for registry {} (use MKEnglishProvider.addTranslationHandler)", this.modid, registryKey.identifier());
+                        this.logger.error("No translation key handler registered by mod {} for registry {} (use MKEnglishProvider.addTranslationHandler)", this.modId, registryKey.identifier());
                         continue;
                     }
 
                     if (i.intValue() > 0) {
-                        this.logger.info("Automatically generated {} names for mod {}'s entries in registry {}", i, this.modid, registryKey.identifier());
+                        this.logger.info("Automatically generated {} names for mod {}'s entries in registry {}", i, this.modId, registryKey.identifier());
                     }
                 } else {
                     this.logger.error("Failed to fetch registry {} for translation. You will have to translate these entries manually", registryKey.identifier());
@@ -161,7 +158,7 @@ public class MKEnglishProvider extends LanguageProvider {
 
     @Override
     public String getName() {
-        return "ModKit Language: en_us for mod '" + this.modid + "'";
+        return "ModKit Language: en_us for mod '" + this.modId + "'";
     }
 
     @Override
@@ -182,8 +179,8 @@ public class MKEnglishProvider extends LanguageProvider {
      * @param translationKeys The mapping function, returns a translation key for the object (ex. Block::getDescriptionId)
      * @param <T>             The generic type for the registry
      */
-    public <T> void addTranslationHandler(Class<T> type, Function<T, String> translationKeys) {
-        this.registryObjectHandlers.put(type, (Function<Object, String>) translationKeys);
+    public <T> void addTranslationHandler(Class<T> type, Function<T, @Nullable String> translationKeys) {
+        this.registryObjectHandlers.put(type, (Function<Object, @Nullable String>) translationKeys);
     }
 
     /**
@@ -198,7 +195,7 @@ public class MKEnglishProvider extends LanguageProvider {
      */
     public <T> void addRegistryForAutoTranslation(ResourceKey<? extends Registry<T>> registryKey) {
         if (!this.generateNames) {
-            this.logger.error("Tried to automatically generate English names for registryKey {}, but {} MKEnglishProvider has 'generateNames' set to false!", registryKey.identifier(), this.modid);
+            this.logger.error("Tried to automatically generate English names for registryKey {}, but {} MKEnglishProvider has 'generateNames' set to false!", registryKey.identifier(), this.modId);
             throw new IllegalStateException("MKEnglishGenerator.generateNames is false");
         } else {
             this.autoTranslatedRegistries.add(registryKey);

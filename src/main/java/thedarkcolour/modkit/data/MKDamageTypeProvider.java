@@ -34,8 +34,8 @@ public class MKDamageTypeProvider extends JsonCodecProvider<DamageType> {
     private final Consumer<MKDamageTypeProvider> addTypes;
     private final HashMap<Identifier, DamageTypeBuilder> types = new HashMap<>();
 
-    public MKDamageTypeProvider(PackOutput output, String modid, CompletableFuture<HolderLookup.Provider> lookupProvider, Consumer<MKDamageTypeProvider> addTypes) {
-        super(output, PackOutput.Target.DATA_PACK, "damage_type", DamageType.DIRECT_CODEC, lookupProvider, modid);
+    public MKDamageTypeProvider(PackOutput output, CompletableFuture<HolderLookup.Provider> registries, Consumer<MKDamageTypeProvider> addTypes) {
+        super(output, PackOutput.Target.DATA_PACK, "damage_type", DamageType.DIRECT_CODEC, registries);
         this.addTypes = addTypes;
     }
 

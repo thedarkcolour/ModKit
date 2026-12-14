@@ -22,6 +22,7 @@ import net.minecraft.client.data.models.model.ItemModelUtils;
 import net.minecraft.client.data.models.model.ModelInstance;
 import net.minecraft.client.renderer.item.ClientItem;
 import net.minecraft.client.renderer.item.ItemModel;
+import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -29,7 +30,11 @@ import net.minecraft.data.CachedOutput;
 import net.minecraft.data.DataProvider;
 import net.minecraft.data.PackOutput;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.item.*;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.level.ItemLike;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -65,14 +70,13 @@ public class MKItemModelProvider implements DataProvider {
 
     @ApiStatus.Internal
     public MKItemModelProvider(PackOutput output,
-                               String modid,
                                Logger logger,
                                boolean generate3dBlockItems,
                                boolean generate2dItems,
                                boolean generateSpawnEggs,
                                @Nullable Consumer<MKItemModelProvider> addItemModels) {
         this.output = output;
-        this.modid = modid;
+        this.modid = output.getModIdOrThrow();
         this.logger = logger;
         this.generate3dBlockItems = generate3dBlockItems;
         this.generate2dItems = generate2dItems;
@@ -252,15 +256,17 @@ public class MKItemModelProvider implements DataProvider {
                 } else if (generateSpawnEggs && item instanceof SpawnEggItem) {
                     spawnEgg(id);
                 } else if (generate2dItems) {
-                    // todo check if item is in "swords" tag, "pickaxes" tag, etc.
-                    // kind of a downgrade due to SwordItem and PickaxeItem no longer existing
-                    if (item instanceof ShovelItem
+                    Holder.Reference<Item> holder = item.builtInRegistryHolder();
+
+                    if (holder.is(ItemTags.SHOVELS)
+                            || holder.is(ItemTags.SWORDS)
+                            || holder.is(ItemTags.PICKAXES)
+                            || holder.is(ItemTags.HOES)
+                            || holder.is(ItemTags.AXES)
                             || (item.getDescriptionId().contains("sword") && item.components().has(DataComponents.TOOL))
-                            || item instanceof HoeItem
-                            || item instanceof AxeItem
                             || (item.getDescriptionId().contains("pick") && item.components().has(DataComponents.TOOL))
                     ) {
-                        this.logger.info("Detected item {} as a handheld, autogenerating handheld model (this can be manually overridden)", item.builtInRegistryHolder().key().identifier());
+                        this.logger.info("Detected item {} as a handheld, autogenerating handheld model (this can be manually overridden)", holder.key().identifier());
                         handheld(id);
                     } else {
                         generic2d(id);
@@ -281,7 +287,7 @@ public class MKItemModelProvider implements DataProvider {
             Item excludedItem = BuiltInRegistries.ITEM.getValue(
                     Identifier.fromNamespaceAndPath(exclusion.getNamespace(), exclusion.getPath().replace("item/", ""))
             );
-            if (excludedItem != null) {
+            if (!BuiltInRegistries.ITEM.getDefaultKey().equals(exclusion)) {
                 itemDefinitions.remove(excludedItem);
             }
         }
@@ -291,7 +297,7 @@ public class MKItemModelProvider implements DataProvider {
         // Save all item models
         CompletableFuture<?>[] modelFutures = new CompletableFuture<?>[models.size()];
         int i = 0;
-        for (var entry : models.entrySet()) {
+        for (Map.Entry<Identifier, ModelInstance> entry : models.entrySet()) {
             Identifier modelLoc = entry.getKey();
             Path outputPath = basePath.resolve(modelLoc.getNamespace())
                     .resolve("models")

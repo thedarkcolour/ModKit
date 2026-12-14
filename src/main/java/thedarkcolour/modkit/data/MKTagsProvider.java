@@ -21,6 +21,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.data.PackOutput;
 import net.minecraft.data.tags.TagsProvider;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
@@ -47,19 +48,11 @@ import java.util.function.Function;
  */
 @SuppressWarnings("deprecation")
 public class MKTagsProvider<T> extends TagsProvider<T> implements Function<TagKey<T>, DirectTagAppender<T>> {
-    private static final Function<EntityType<?>, ResourceKey<EntityType<?>>> ENTITY_TYPE_KEY_GETTER;
-    private static final Function<Item, ResourceKey<Item>> ITEM_KEY_GETTER;
-    private static final Function<Block, ResourceKey<Block>> BLOCK_KEY_GETTER;
-    private static final Function<GameEvent, ResourceKey<GameEvent>> GAME_EVENT_KEY_GETTER;
-    private static final Function<Fluid, ResourceKey<Fluid>> FLUID_KEY_GETTER;
-
-    static {
-        ENTITY_TYPE_KEY_GETTER = entityType -> entityType.builtInRegistryHolder().key();
-        ITEM_KEY_GETTER = item -> item.builtInRegistryHolder().key();
-        BLOCK_KEY_GETTER = block -> block.builtInRegistryHolder().key();
-        GAME_EVENT_KEY_GETTER = gameEvent -> BuiltInRegistries.GAME_EVENT.getResourceKey(gameEvent).get();
-        FLUID_KEY_GETTER = fluid -> fluid.builtInRegistryHolder().key();
-    }
+    private static final Function<EntityType<?>, ResourceKey<EntityType<?>>> ENTITY_TYPE_KEY_GETTER = entityType -> entityType.builtInRegistryHolder().key();
+    private static final Function<Item, ResourceKey<Item>> ITEM_KEY_GETTER = item -> item.builtInRegistryHolder().key();
+    private static final Function<Block, ResourceKey<Block>> BLOCK_KEY_GETTER = block -> block.builtInRegistryHolder().key();
+    private static final Function<GameEvent, ResourceKey<GameEvent>> GAME_EVENT_KEY_GETTER = gameEvent -> BuiltInRegistries.GAME_EVENT.getResourceKey(gameEvent).get();
+    private static final Function<Fluid, ResourceKey<Fluid>> FLUID_KEY_GETTER = fluid -> fluid.builtInRegistryHolder().key();
 
     private final Function<T, ResourceKey<T>> keyGetter;
     private final BiConsumer<MKTagsProvider<T>, HolderLookup.Provider> addTags;
@@ -69,8 +62,8 @@ public class MKTagsProvider<T> extends TagsProvider<T> implements Function<TagKe
     private final Map<TagKey<Block>, TagKey<Item>> tagsToCopy;
 
     @SuppressWarnings("unchecked")
-    protected MKTagsProvider(DataHelper helper, ResourceKey<? extends Registry<T>> registry, BiConsumer<MKTagsProvider<T>, HolderLookup.Provider> addTags) {
-        super(helper.event.getGenerator().getPackOutput(), registry, helper.event.getLookupProvider(), helper.modid);
+    protected MKTagsProvider(DataHelper helper, PackOutput output, CompletableFuture<HolderLookup.Provider> registries, ResourceKey<? extends Registry<T>> registry, BiConsumer<MKTagsProvider<T>, HolderLookup.Provider> addTags) {
+        super(output, registry, registries);
 
         this.keyGetter = chooseKeyGetter(registry);
         this.addTags = addTags;

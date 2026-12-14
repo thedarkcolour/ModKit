@@ -20,7 +20,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.util.Util;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.block.Block;
@@ -33,12 +32,12 @@ import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.event.BlockEntityTypeAddBlocksEvent;
-import net.neoforged.neoforge.transfer.energy.InfiniteEnergyHandler;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.transfer.energy.InfiniteEnergyHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import thedarkcolour.modkit.block.InfinitePowerBlock;
@@ -68,7 +67,7 @@ public class ModKit {
     private static final DeferredRegister<CreativeModeTab> CREATIVE_TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
     private static final DeferredRegister.DataComponents DATA_COMPONENTS = DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, ID);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<BlockPos>> START_POS_COMPONENT = DATA_COMPONENTS.registerComponentType("start_pos", builder -> builder.persistent(BlockPos.CODEC).networkSynchronized(BlockPos.STREAM_CODEC));
-    public static final DeferredHolder<DataComponentType<?>, DataComponentType<BlockState>> FILL_BLOCK_COMPONENT = DATA_COMPONENTS.registerComponentType("fill_block", builder -> builder.persistent(BlockState.CODEC).networkSynchronized(ByteBufCodecs.idMapper(Block.BLOCK_STATE_REGISTRY)));
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<BlockState>> FILL_BLOCK_COMPONENT = DATA_COMPONENTS.registerComponentType("fill_block", builder -> builder.persistent(BlockState.CODEC).networkSynchronized(Block.BLOCK_STATE_REGISTRY_STREAM_CODEC));
 
     static {
         CREATIVE_TABS.register(ID, () -> Util.make(new CreativeModeTab.Builder(CreativeModeTab.Row.TOP, 0), builder -> {
@@ -135,7 +134,7 @@ public class ModKit {
     }
 
     private static void registerCapabilities(RegisterCapabilitiesEvent event) {
-        event.registerBlockEntity(Capabilities.Energy.BLOCK, INFINITE_POWER_TYPE.get(), (power, face) -> InfiniteEnergyHandler.INSTANCE);
+        event.registerBlockEntity(Capabilities.Energy.BLOCK, INFINITE_POWER_TYPE.get(), (_, _) -> InfiniteEnergyHandler.INSTANCE);
     }
 
     private static void registerBlockEntityBlocks(BlockEntityTypeAddBlocksEvent event) {
