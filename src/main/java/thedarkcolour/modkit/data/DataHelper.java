@@ -101,7 +101,7 @@ public class DataHelper {
      *
      * @param generate3dBlockItems If true, BlockItems are given generic 3D item models (ex. dirt, diamond block)
      * @param generate2dItems      If true, non-BlockItems are given generic 2D item models (ex. gold ingot)
-     *                             and SwordItem/PickaxeItem/ShovelItem/etc. items will be given handheld item models (ex. wooden pickaxe)
+     *                             and swords, pickaxes, axes, shovels, and hoes will be given handheld item models (ex. wooden pickaxe)
      * @param generateSpawnEggs    If true, SpawnEggItems are given spawn egg item models
      * @param addItemModels        Function (nullable) to add/override generated models for items. If you are using generate3dBlockItems
      *                             or generate2dItems and you want to change which model an item is generated with, do so in
@@ -110,7 +110,7 @@ public class DataHelper {
     public MKItemModelProvider createItemModels(boolean generate3dBlockItems, boolean generate2dItems, boolean generateSpawnEggs, @Nullable Consumer<MKItemModelProvider> addItemModels) {
         this.checkNotCreated(this.itemModels, "Item models");
 
-        this.event.addProvider(output -> this.itemModels = new MKItemModelProvider(output, this.logger, generate3dBlockItems, generate2dItems, generateSpawnEggs, addItemModels));
+        this.itemModels = this.event.addProvider((output, registries) -> new MKItemModelProvider(output, registries, this.logger, generate3dBlockItems, generate2dItems, generateSpawnEggs, addItemModels));
 
         return this.itemModels;
     }

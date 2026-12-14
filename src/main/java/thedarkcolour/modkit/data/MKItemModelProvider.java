@@ -22,7 +22,9 @@ import net.minecraft.client.data.models.model.ItemModelUtils;
 import net.minecraft.client.data.models.model.ModelInstance;
 import net.minecraft.client.renderer.item.ClientItem;
 import net.minecraft.client.renderer.item.ItemModel;
-import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.component.DataComponentInitializers;
+import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -30,7 +32,7 @@ import net.minecraft.data.CachedOutput;
 import net.minecraft.data.DataProvider;
 import net.minecraft.data.PackOutput;
 import net.minecraft.resources.Identifier;
-import net.minecraft.tags.ItemTags;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -41,9 +43,14 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import thedarkcolour.modkit.MKUtils;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.invoke.VarHandle;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -55,7 +62,25 @@ import java.util.function.Consumer;
  */
 @SuppressWarnings({"UnusedReturnValue", "unused"})
 public class MKItemModelProvider implements DataProvider {
+    private static final VarHandle COMPONENT_INITIALIZERS;
+    private static final VarHandle INITIALIZER_KEY;
+    private static final MethodHandle INITIALIZER_RUN;
+
+    static {
+        try {
+            MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(DataComponentInitializers.class, MethodHandles.lookup());
+            COMPONENT_INITIALIZERS = lookup.findVarHandle(DataComponentInitializers.class, "initializers", List.class);
+
+            Class<?> entryClass = lookup.findClass(DataComponentInitializers.class.getName() + "$InitializerEntry");
+            INITIALIZER_KEY = lookup.findVarHandle(entryClass, "key", ResourceKey.class);
+            INITIALIZER_RUN = lookup.findVirtual(entryClass, "run", MethodType.methodType(void.class, DataComponentMap.Builder.class, HolderLookup.Provider.class));
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     private final PackOutput output;
+    private final CompletableFuture<HolderLookup.Provider> registries;
     private final String modid;
     private final Logger logger;
     private final boolean generate3dBlockItems;
@@ -70,12 +95,14 @@ public class MKItemModelProvider implements DataProvider {
 
     @ApiStatus.Internal
     public MKItemModelProvider(PackOutput output,
+                               CompletableFuture<HolderLookup.Provider> registries,
                                Logger logger,
                                boolean generate3dBlockItems,
                                boolean generate2dItems,
                                boolean generateSpawnEggs,
                                @Nullable Consumer<MKItemModelProvider> addItemModels) {
         this.output = output;
+        this.registries = registries;
         this.modid = output.getModIdOrThrow();
         this.logger = logger;
         this.generate3dBlockItems = generate3dBlockItems;
@@ -242,31 +269,65 @@ public class MKItemModelProvider implements DataProvider {
         }
     }
 
+    /**
+     * Checks for tools and melee weapons (sword, pickaxe, axe, shovel, hoe), which have both the tool and weapon
+     * components. Other items with only the tool component, like shears, use flat models in Vanilla.
+     * <p>
+     * Neither {@link Item#components()} nor item tags can be used here, as they are not loaded during data generation.
+     * {@link DataComponentInitializers#build} does not work either, because it creates the components of every item in
+     * the game, and some of those cannot be created without tags. So only the initializers of this mod's items are run.
+     */
+    private Set<Item> findHandheldItems(HolderLookup.Provider registries) {
+        Set<Item> handheldItems = new HashSet<>();
+
+        for (Object entry : (List<?>) COMPONENT_INITIALIZERS.get(BuiltInRegistries.DATA_COMPONENT_INITIALIZERS)) {
+            ResourceKey<?> key = (ResourceKey<?>) INITIALIZER_KEY.get(entry);
+
+            if (!key.isFor(Registries.ITEM) || !key.identifier().getNamespace().equals(this.modid)) {
+                continue;
+            }
+
+            DataComponentMap.Builder builder = DataComponentMap.builder();
+
+            try {
+                INITIALIZER_RUN.invoke(entry, builder, registries);
+            } catch (Throwable e) {
+                // ex. a music disc whose song is not registered during data generation
+                this.logger.warn("Failed to create components for item {}, so it will not be detected as a handheld", key.identifier(), e);
+                continue;
+            }
+
+            DataComponentMap components = builder.build();
+            if (components.has(DataComponents.TOOL) && components.has(DataComponents.WEAPON)) {
+                handheldItems.add(BuiltInRegistries.ITEM.getValue(key.identifier()));
+            }
+        }
+
+        return handheldItems;
+    }
+
     @Override
     public CompletableFuture<?> run(CachedOutput cache) {
+        return this.registries.thenCompose(provider -> run(cache, provider));
+    }
+
+    private CompletableFuture<?> run(CachedOutput cache, HolderLookup.Provider registries) {
         models.clear();
         itemDefinitions.clear();
         excluded.clear();
 
         // Auto-generate models based on settings
         if (generate3dBlockItems || generate2dItems || generateSpawnEggs) {
+            Set<Item> handheldItems = generate2dItems ? findHandheldItems(registries) : Set.of();
+
             MKUtils.forModRegistry(Registries.ITEM, modid, (id, item) -> {
                 if (generate3dBlockItems && item instanceof BlockItem) {
                     generic3d(id);
                 } else if (generateSpawnEggs && item instanceof SpawnEggItem) {
                     spawnEgg(id);
                 } else if (generate2dItems) {
-                    Holder.Reference<Item> holder = item.builtInRegistryHolder();
-
-                    if (holder.is(ItemTags.SHOVELS)
-                            || holder.is(ItemTags.SWORDS)
-                            || holder.is(ItemTags.PICKAXES)
-                            || holder.is(ItemTags.HOES)
-                            || holder.is(ItemTags.AXES)
-                            || (item.getDescriptionId().contains("sword") && item.components().has(DataComponents.TOOL))
-                            || (item.getDescriptionId().contains("pick") && item.components().has(DataComponents.TOOL))
-                    ) {
-                        this.logger.info("Detected item {} as a handheld, autogenerating handheld model (this can be manually overridden)", holder.key().identifier());
+                    if (handheldItems.contains(item)) {
+                        this.logger.info("Detected item {} as a handheld, autogenerating handheld model (this can be manually overridden)", id);
                         handheld(id);
                     } else {
                         generic2d(id);
