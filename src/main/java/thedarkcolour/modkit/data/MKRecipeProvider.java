@@ -17,22 +17,20 @@
 package thedarkcolour.modkit.data;
 
 import com.google.common.base.Preconditions;
-import com.google.common.collect.Sets;
 import it.unimi.dsi.fastutil.Pair;
 import it.unimi.dsi.fastutil.ints.IntObjectPair;
 import it.unimi.dsi.fastutil.objects.ObjectIntPair;
 import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.AdvancementHolder;
-import net.minecraft.advancements.predicates.DataComponentMatchers;
-import net.minecraft.advancements.predicates.ItemPredicate;
-import net.minecraft.advancements.predicates.MinMaxBounds;
-import net.minecraft.advancements.triggers.CriteriaTriggers;
+import net.minecraft.advancements.AdvancementRewards;
 import net.minecraft.advancements.triggers.Criterion;
-import net.minecraft.advancements.triggers.ImpossibleTrigger;
 import net.minecraft.advancements.triggers.InventoryChangeTrigger;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.HolderSet;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistrySetBuilder;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -40,6 +38,7 @@ import net.minecraft.data.CachedOutput;
 import net.minecraft.data.DataProvider;
 import net.minecraft.data.PackOutput;
 import net.minecraft.data.recipes.*;
+import net.minecraft.data.worldgen.BootstrapContext;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.TagKey;
@@ -55,6 +54,8 @@ import net.minecraft.world.level.ItemLike;
 import net.neoforged.neoforge.common.Tags;
 import net.neoforged.neoforge.common.conditions.ICondition;
 import net.neoforged.neoforge.common.crafting.CompoundIngredient;
+import net.neoforged.neoforge.common.data.DatapackBuiltinEntriesProvider;
+import net.neoforged.neoforge.registries.DataPackRegistriesHooks;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import org.jetbrains.annotations.Nullable;
 import thedarkcolour.modkit.data.recipe.ItemDataMap;
@@ -64,6 +65,7 @@ import java.lang.invoke.VarHandle;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.*;
+import java.util.stream.Stream;
 
 import static net.minecraft.data.recipes.SmithingTransformRecipeBuilder.smithing;
 
@@ -102,11 +104,11 @@ public class MKRecipeProvider extends RecipeProvider {
     @Nullable
     private RecipeOutput output;
 
-    protected MKRecipeProvider(RecipeOutput output, HolderLookup.Provider lookupProvider, String modid, BiConsumer<RecipeOutput, MKRecipeProvider> addRecipes) {
-        super(lookupProvider, output);
+    protected MKRecipeProvider(BootstrapContext<Recipe<?>> recipes, BootstrapContext<Advancement> advancements, String modid, BiConsumer<RecipeOutput, MKRecipeProvider> addRecipes) {
+        super(recipes, advancements);
         this.modid = modid;
         this.addRecipes = addRecipes;
-        this.output = output;
+        this.output = super.output;
     }
 
     // Helper method to handle ingredient-object pairs
@@ -258,8 +260,28 @@ public class MKRecipeProvider extends RecipeProvider {
         pushRecipeOutput(outputWithConditions, addRecipes);
     }
 
+    /**
+     * Overload that accepts a lambda receiving only the ID and the recipe. Unlock advancements are discarded.
+     *
+     * @see #pushRecipeOutput(RecipeOutput, Consumer)
+     */
     public void pushRecipeOutput(SimpleRecipeOutput newOutput, Consumer<RecipeOutput> action) {
-        pushRecipeOutput((RecipeOutput) newOutput, action);
+        Preconditions.checkNotNull(newOutput);
+        Preconditions.checkNotNull(this.output);
+
+        pushRecipeOutput(new DelegatingRecipeOutput(this.output) {
+            @Override
+            protected Optional<Holder.Reference<Recipe<?>>> getRecipe(HolderGetter<Recipe<?>> recipes, ResourceKey<Recipe<?>> key) {
+                // newOutput might never register this recipe, and asking the real registry for
+                // the holder of a recipe which is never registered makes data generation fail
+                return Optional.of(Holder.Reference.createStandAlone(recipes, key));
+            }
+
+            @Override
+            public void accept(ResourceKey<Recipe<?>> key, Recipe<?> recipe, @Nullable AdvancementHolder advancement, ICondition... conditions) {
+                newOutput.accept(key, recipe);
+            }
+        }, action);
     }
 
     /**
@@ -302,22 +324,44 @@ public class MKRecipeProvider extends RecipeProvider {
         Preconditions.checkNotNull(this.output);
         RecipeOutput oldWriter = this.output;
 
-        pushRecipeOutput(new RecipeOutput() {
+        pushRecipeOutput(new DelegatingRecipeOutput(oldWriter) {
             @Override
-            public Advancement.Builder advancement() {
-                return oldWriter.advancement();
+            protected Optional<Holder.Reference<Recipe<?>>> getRecipe(HolderGetter<Recipe<?>> recipes, ResourceKey<Recipe<?>> key) {
+                return recipes.get(createRecipeKey(renaming.apply(key.identifier())));
             }
 
             @Override
-            public void includeRootAdvancement() {
-                oldWriter.includeRootAdvancement();
-            }
-
-            @Override
-            public void accept(ResourceKey<Recipe<?>> id, Recipe<?> recipe, @Nullable AdvancementHolder advancement, ICondition... conditions) {
-                oldWriter.accept(createRecipeKey(renaming.apply(id.identifier())), recipe, advancement, conditions);
+            public void accept(ResourceKey<Recipe<?>> key, Recipe<?> recipe, @Nullable AdvancementHolder advancement, ICondition... conditions) {
+                ResourceKey<Recipe<?>> newKey = createRecipeKey(renaming.apply(key.identifier()));
+                oldWriter.accept(newKey, recipe, advancement == null ? null : renameAdvancement(advancement, key, newKey), conditions);
             }
         }, runnable);
+    }
+
+    /**
+     * Moves a recipe's unlock advancement to match the recipe's new ID. Registering two advancements with the same
+     * ID is an error, so the advancement cannot be left under the ID of the original recipe.
+     */
+    private static AdvancementHolder renameAdvancement(AdvancementHolder holder, ResourceKey<Recipe<?>> oldKey, ResourceKey<Recipe<?>> newKey) {
+        Advancement advancement = holder.value();
+        AdvancementRewards rewards = advancement.rewards();
+        List<ResourceKey<Recipe<?>>> recipes = new ArrayList<>(rewards.recipes());
+        recipes.replaceAll(key -> key.equals(oldKey) ? newKey : key);
+
+        // Advancement IDs are the recipe ID prefixed by "recipes/category/"
+        String oldPath = oldKey.identifier().getPath();
+        String advancementPath = holder.id().getPath();
+        String prefix = advancementPath.endsWith(oldPath) ? advancementPath.substring(0, advancementPath.length() - oldPath.length()) : "recipes/";
+
+        return new AdvancementHolder(newKey.identifier().withPrefix(prefix), new Advancement(
+                advancement.parent(),
+                advancement.display(),
+                new AdvancementRewards(rewards.experience(), rewards.loot(), List.copyOf(recipes), rewards.function()),
+                advancement.criteria(),
+                advancement.requirements(),
+                advancement.sendsTelemetryEvent(),
+                advancement.name()
+        ));
     }
 
     public void shapedCrafting(String recipeId, RecipeCategory category, ItemLike result, Consumer<ShapedRecipeBuilder> recipe) {
@@ -356,7 +400,7 @@ public class MKRecipeProvider extends RecipeProvider {
         Preconditions.checkNotNull(this.output);
 
         var resultTemplate = newItemStackTemplate(result, resultCount, resultData);
-        ShapedRecipeBuilder builder = ShapedRecipeBuilder.shaped(this.registries.lookupOrThrow(Registries.ITEM), category, resultTemplate);
+        ShapedRecipeBuilder builder = ShapedRecipeBuilder.shaped(this.items, category, resultTemplate);
         recipe.accept(builder);
         if (isMissingCriterion(builder)) {
             attemptAutoCriterion(builder);
@@ -459,7 +503,7 @@ public class MKRecipeProvider extends RecipeProvider {
         Preconditions.checkNotNull(output);
 
         ShapelessRecipeBuilder shapeless = ShapelessRecipeBuilder.shapeless(
-                this.registries.lookupOrThrow(Registries.ITEM),
+                this.items,
                 category,
                 newItemStackTemplate(result, resultCount, resultData)
         );
@@ -561,7 +605,7 @@ public class MKRecipeProvider extends RecipeProvider {
     public void shapelessCrafting(@Nullable Identifier id, RecipeCategory category, ItemStack result, @Nullable String group, @Nullable Pair<String, Criterion<?>> unlockedBy, Object... ingredients) {
         Preconditions.checkNotNull(output);
 
-        ShapelessRecipeBuilder shapeless = ShapelessRecipeBuilder.shapeless(this.registries.lookupOrThrow(Registries.ITEM), category, ItemStackTemplate.fromNonEmptyStack(result));
+        ShapelessRecipeBuilder shapeless = ShapelessRecipeBuilder.shapeless(this.items, category, ItemStackTemplate.fromNonEmptyStack(result));
 
         if (group != null) {
             shapeless.group(group);
@@ -645,7 +689,7 @@ public class MKRecipeProvider extends RecipeProvider {
 
         grid3x3(RecipeCategory.BUILDING_BLOCKS, storage, Ingredient.of(material));
 
-        ShapelessRecipeBuilder fromStorage = ShapelessRecipeBuilder.shapeless(this.registries.lookupOrThrow(Registries.ITEM), RecipeCategory.MISC, material, 9);
+        ShapelessRecipeBuilder fromStorage = ShapelessRecipeBuilder.shapeless(this.items, RecipeCategory.MISC, material, 9);
         unlockedByHaving(fromStorage, storage);
         fromStorage.requires(storage);
         fromStorage.save(this.output, createRecipeKey(id(material).withSuffix("_from_" + id(storage).getPath())));
@@ -1036,8 +1080,8 @@ public class MKRecipeProvider extends RecipeProvider {
         return unlockedBy(recipeBuilder, has(holder));
     }
 
-    public Criterion<InventoryChangeTrigger.TriggerInstance> has(Holder<Item> holder) {
-        return inventoryTrigger(new ItemPredicate(Optional.of(HolderSet.direct(holder)), MinMaxBounds.Ints.ANY, DataComponentMatchers.ANY));
+    public static Criterion<InventoryChangeTrigger.TriggerInstance> has(Holder<Item> holder) {
+        return RecipeProvider.has(holder);
     }
 
     /**
@@ -1080,7 +1124,7 @@ public class MKRecipeProvider extends RecipeProvider {
     public Ingredient ingredient(Object... values) {
         int count = values.length;
         if (count == 0) {
-            return Ingredient.of();
+            return Ingredient.of(new ItemLike[0]);
         }
 
         // Single input special cases - skip CompoundIngredient when possible
@@ -1143,17 +1187,55 @@ public class MKRecipeProvider extends RecipeProvider {
     /**
      * Allows using {@link #pushRecipeOutput(SimpleRecipeOutput, Consumer)} with just a lambda for the recipe output.
      */
-    public interface SimpleRecipeOutput extends RecipeOutput {
-        @Override
-        default Advancement.Builder advancement() {
-            return new Advancement.Builder();
+    @FunctionalInterface
+    public interface SimpleRecipeOutput {
+        void accept(ResourceKey<Recipe<?>> key, Recipe<?> recipe);
+    }
+
+    /**
+     * Base for recipe outputs that wrap another output. Recipe builders look up the holder of the recipe being saved
+     * for its unlock advancement, so outputs that change or discard recipes must also control that lookup.
+     */
+    private static abstract class DelegatingRecipeOutput implements RecipeOutput {
+        private final RecipeOutput delegate;
+
+        private DelegatingRecipeOutput(RecipeOutput delegate) {
+            this.delegate = delegate;
         }
 
-        void accept(ResourceKey<Recipe<?>> key, Recipe<?> recipe);
+        protected abstract Optional<Holder.Reference<Recipe<?>>> getRecipe(HolderGetter<Recipe<?>> recipes, ResourceKey<Recipe<?>> key);
 
         @Override
-        default void accept(ResourceKey<Recipe<?>> key, Recipe<?> recipe, @Nullable AdvancementHolder advancementHolder, ICondition... conditions) {
-            accept(key, recipe);
+        public Advancement.Builder advancement() {
+            return this.delegate.advancement();
+        }
+
+        @SuppressWarnings("unchecked")
+        @Override
+        public <S> HolderGetter<S> lookup(ResourceKey<? extends Registry<? extends S>> key) {
+            if (!key.equals(Registries.RECIPE)) {
+                return this.delegate.lookup(key);
+            }
+
+            HolderGetter<Recipe<?>> recipes = this.delegate.lookup(Registries.RECIPE);
+
+            return (HolderGetter<S>) new HolderGetter<Recipe<?>>() {
+                @Override
+                public Optional<Holder.Reference<Recipe<?>>> get(ResourceKey<Recipe<?>> id) {
+                    return getRecipe(recipes, id);
+                }
+
+                @Override
+                public Optional<HolderSet.Named<Recipe<?>>> get(TagKey<Recipe<?>> id) {
+                    return recipes.get(id);
+                }
+            };
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override
+        public <S> Stream<Holder.Reference<S>> listContextElements(ResourceKey<? extends Registry<? extends S>> key) {
+            return this.delegate.listContextElements(key);
         }
     }
 
@@ -1163,73 +1245,26 @@ public class MKRecipeProvider extends RecipeProvider {
         private final String modid;
         private final BiConsumer<RecipeOutput, MKRecipeProvider> addRecipes;
 
-        public Runner(PackOutput packOutput, CompletableFuture<HolderLookup.Provider> registries, String modid, BiConsumer<RecipeOutput, MKRecipeProvider> addRecipes) {
-            this.packOutput = packOutput;
+        public Runner(PackOutput output, CompletableFuture<HolderLookup.Provider> registries, BiConsumer<RecipeOutput, MKRecipeProvider> addRecipes) {
+            this.packOutput = output;
             this.registries = registries;
-            this.modid = modid;
+            this.modid = output.getModIdOrThrow();
             this.addRecipes = addRecipes;
         }
 
         @Override
         public CompletableFuture<?> run(CachedOutput output) {
-            return this.registries
-                    .thenCompose(provider -> {
-                        PackOutput.PathProvider recipePathProvider = this.packOutput.createRegistryElementsPathProvider(Registries.RECIPE);
-                        PackOutput.PathProvider advancementPathProvider = this.packOutput.createRegistryElementsPathProvider(Registries.ADVANCEMENT);
-                        Set<ResourceKey<Recipe<?>>> set = Sets.newHashSet();
-                        List<CompletableFuture<?>> list = new ArrayList<>();
-                        RecipeOutput recipeOutput = new RecipeOutput() {
-                            @Override
-                            public void accept(ResourceKey<Recipe<?>> recipeKey, Recipe<?> recipe, @Nullable AdvancementHolder advancement, ICondition... conditions) {
-                                if (!set.add(recipeKey)) {
-                                    throw new IllegalStateException("Duplicate recipe " + recipeKey.identifier());
-                                } else {
-                                    this.saveRecipe(recipeKey, recipe, conditions);
-                                    if (advancement != null) {
-                                        this.saveAdvancement(advancement, conditions);
-                                    }
-                                }
-                            }
+            RegistrySetBuilder builder = new RegistrySetBuilder().add(RecipeProvider.asBootstrap(
+                    (recipes, advancements) -> new MKRecipeProvider(recipes, advancements, this.modid, this.addRecipes)
+            ));
+            // Recipes and advancements are reloadable registries, and the builder creates its own copies of those.
+            // They have to be left out of the context, which only holds the registries from earlier layers.
+            CompletableFuture<HolderLookup.Provider> context = this.registries.thenApply(provider -> HolderLookup.Provider.create(
+                    provider.listRegistries().filter(registry -> !DataPackRegistriesHooks.isReloadableRegistry(registry.key()))
+            ));
 
-                            @SuppressWarnings("removal")
-                            @Override
-                            public Advancement.Builder advancement() {
-                                return Advancement.Builder.recipeAdvancement().parent(RecipeBuilder.ROOT_RECIPE_ADVANCEMENT);
-                            }
-
-                            @Override
-                            public void includeRootAdvancement() {
-                                AdvancementHolder advancementholder = Advancement.Builder.recipeAdvancement()
-                                        .addCriterion("impossible", CriteriaTriggers.IMPOSSIBLE.createCriterion(new ImpossibleTrigger.TriggerInstance()))
-                                        .build(RecipeBuilder.ROOT_RECIPE_ADVANCEMENT);
-                                saveAdvancement(advancementholder);
-                            }
-
-                            private void saveRecipe(ResourceKey<Recipe<?>> recipeKey, Recipe<?> recipe) {
-                                saveRecipe(recipeKey, recipe, new ICondition[0]);
-                            }
-
-                            private void saveRecipe(ResourceKey<Recipe<?>> recipeKey, Recipe<?> recipe, ICondition... conditions) {
-                                list.add(
-                                        DataProvider.saveStable(output, provider, Recipe.CONDITIONAL_CODEC, Optional.of(new net.neoforged.neoforge.common.conditions.WithConditions<>(recipe, conditions)), recipePathProvider.json(recipeKey.identifier()))
-                                );
-                            }
-
-                            private void saveAdvancement(AdvancementHolder advancement) {
-                                saveAdvancement(advancement, new ICondition[0]);
-                            }
-
-                            private void saveAdvancement(AdvancementHolder advancement, ICondition... conditions) {
-                                list.add(
-                                        DataProvider.saveStable(
-                                                output, provider, Advancement.CONDITIONAL_CODEC, Optional.of(new net.neoforged.neoforge.common.conditions.WithConditions<>(advancement.value(), conditions)), advancementPathProvider.json(advancement.id())
-                                        )
-                                );
-                            }
-                        };
-                        new MKRecipeProvider(recipeOutput, provider, this.modid, this.addRecipes).buildRecipes();
-                        return CompletableFuture.allOf(list.toArray(CompletableFuture[]::new));
-                    });
+            // No mod ID filter, because recipes may be generated in other namespaces (ex. to replace a Vanilla recipe)
+            return DatapackBuiltinEntriesProvider.forReloadableLayer(this.packOutput, getName(), context, this.registries, builder, null).run(output);
         }
 
         @Override
